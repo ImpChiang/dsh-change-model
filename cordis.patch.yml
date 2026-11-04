@@ -1,0 +1,21 @@
+# Bundle patch for dsh-change-model: inserts the routing row into the profile.
+#
+# Every field below is optional; omit a block to keep its defaults. The two tool
+# surfaces and the automatic judge switch independently, so any combination of
+# `jev.enabled`, `modelTools.enabled`, and `presetTools.enabled` is valid.
+- insert:
+    - id: change-model
+      name: 'dsh-change-model'
+      config:
+        enabled: true
+        # Empty uses the built-in low / medium / high effort ladder. Declare your
+        # own rungs cheap-first; a rung without provider/model keeps the current
+        # model and only changes thinking depth.
+        presets: []
+        jev:
+          enabled: true
+          strategy: rules
+        modelTools:
+          enabled: true
+        presetTools:
+          enabled: true

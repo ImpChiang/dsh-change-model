@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Model Changer",
+    "description": "Jev auto-shifts the model preset and thinking depth per turn, with set_model / list_models and switch_preset / list_presets tools for deliberate switches."
+  }
+}

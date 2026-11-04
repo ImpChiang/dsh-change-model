@@ -1,0 +1,13 @@
+# Dependencies (never installed in this checkout; present after a git/npm install)
+node_modules/
+
+# Local scratch
+test/.tmp/
+coverage/
+*.log
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

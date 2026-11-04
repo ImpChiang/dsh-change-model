@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "模型换档",
+    "description": "按任务场景自主切换模型预设与思考深度：Jev 每轮自动换档，另有 set_model / list_models 与 switch_preset / list_presets 两组工具供 Agent 主动调档。"
+  }
+}

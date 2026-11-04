@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Model changer">
+  <defs>
+    <linearGradient id="cm-bg" x1="10" y1="58" x2="56" y2="6" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1f6feb"/>
+      <stop offset="1" stop-color="#22c1a6"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#cm-bg)"/>
+  <g fill="#ffffff">
+    <rect x="14" y="44" width="8" height="10" rx="2" opacity="0.55"/>
+    <rect x="28" y="36" width="8" height="18" rx="2" opacity="0.8"/>
+    <rect x="42" y="28" width="8" height="26" rx="2"/>
+  </g>
+  <g fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M14 30 H24 L32 22 H44"/>
+    <path d="M38 16 L46 22 L38 28"/>
+  </g>
+</svg>
