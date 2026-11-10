@@ -22,7 +22,7 @@ function createHarness(options = {}) {
     llm,
     sessionController: controller,
     agentDefaultModel: { currentSelection: () => ({ provider: 'deepseek-account', model: 'deepseek-flash' }) },
-    planMode: { get: () => ({ active: planState.active }) },
+    planMode: options.noPlanService === true ? undefined : { get: () => ({ ...planState }) },
     agents: { roots: () => (options.roots === false ? [] : [agent]) },
   }
   const ctx = {
@@ -161,6 +161,15 @@ function createSession() {
           content: [{ type: 'text', text }],
           source: { kind: 'user' },
         },
+      })
+      session.seq = events.length
+    },
+    appendPlan(active) {
+      events.push({
+        type: 'plan/mode',
+        seq: events.length,
+        time: Date.now(),
+        data: { active },
       })
       session.seq = events.length
     },
@@ -398,6 +407,113 @@ test('plan mode forces the plan preset and releases it afterwards', async () => 
   harness.session.appendUser('好，开始动手，改个名字就行')
   await harness.assemble()
   assert.equal(harness.controller.agents.selectionFor(harness.agent).current.reasoningEffort, 'low')
+})
+
+// Stage-routing recipe used by the local bundle: difficulty never changes roles.
+const planExecuteConfig = {
+  presets: [
+    { id: 'coder', provider: 'kg', model: 'deepseek' },
+    { id: 'planner', provider: 'kg', model: 'gpt-6.1-sol' },
+  ],
+  jev: { planPreset: 'planner', map: { low: 'coder', medium: 'coder', high: 'coder' } },
+  modelTools: { enabled: false },
+  presetTools: { enabled: true },
+}
+const coderSelection = { provider: 'kg', model: 'deepseek' }
+const plannerSelection = { provider: 'kg', model: 'gpt-6.1-sol' }
+
+test('GPT plans and DeepSeek executes even without a new human instruction', async () => {
+  const harness = createHarness()
+  harness.install(planExecuteConfig)
+  harness.session.appendUser('分析架构并规划这个复杂重构的实现步骤')
+  harness.planState.active = true
+  await harness.assemble()
+  assert.deepEqual(harness.controller.calls.at(-1), plannerSelection)
+  const planned = await harness.preStep()
+  assert.match(planned.messages[0].content[0].text, /preset: planner/u)
+
+  // Approval can end Plan mode while the latest human message stays unchanged.
+  harness.planState.active = false
+  await harness.assemble()
+  assert.deepEqual(harness.controller.calls.at(-1), coderSelection)
+  const execution = await harness.preStep()
+  assert.match(execution.messages[0].content[0].text, /preset: coder/u)
+  await harness.assemble()
+  assert.deepEqual(harness.controller.calls.at(-1), coderSelection)
+})
+
+test('pending Plan entry and exit route before the committed active flag changes', async () => {
+  const harness = createHarness()
+  harness.install(planExecuteConfig)
+  harness.session.appendUser('规划并实现功能')
+  harness.planState.pending = true
+  await harness.assemble()
+  assert.deepEqual(harness.controller.calls.at(-1), plannerSelection)
+
+  harness.planState.active = true
+  harness.planState.pending = false
+  await harness.assemble()
+  assert.deepEqual(harness.controller.calls.at(-1), coderSelection)
+
+  delete harness.planState.pending
+  harness.planState.active = false
+  await harness.assemble()
+  assert.deepEqual(harness.controller.calls.at(-1), coderSelection)
+})
+
+test('all difficulty levels stay on the coder route outside Plan mode', async () => {
+  const harness = createHarness()
+  const engine = harness.install(planExecuteConfig)
+  for (const [instruction, expectedLevel] of [
+    ['帮我润色一下这段文案', 'low'],
+    ['把设置页的保存按钮和接口连起来', 'medium'],
+    ['排查崩溃根因和并发死锁，重构架构', 'high'],
+  ]) {
+    harness.session.appendUser(instruction)
+    await harness.assemble()
+    assert.equal(engine.state(harness.session).decision.level, expectedLevel)
+    assert.deepEqual(harness.controller.agents.selectionFor(harness.agent).current, coderSelection)
+  }
+  assert.equal(harness.tools.has('set_model'), false)
+  assert.equal(harness.tools.has('list_models'), false)
+  assert.equal(harness.tools.has('switch_preset'), true)
+})
+
+test('plan mode is read from the session log when the service is isolated', async () => {
+  // Presets mount dsh-plan-mode inside an isolated group, so a bundle plugin
+  // mounted outside that group never resolves `ctx.get('planMode')`.
+  const harness = createHarness({ noPlanService: true })
+  harness.install(planExecuteConfig)
+  harness.session.appendUser('规划并实现功能')
+  harness.session.appendPlan(true)
+  await harness.assemble()
+  assert.deepEqual(harness.controller.calls.at(-1), plannerSelection)
+
+  harness.session.appendPlan(false)
+  await harness.assemble()
+  assert.deepEqual(harness.controller.calls.at(-1), coderSelection)
+})
+
+test('the newest plan/mode event wins', async () => {
+  const harness = createHarness({ noPlanService: true })
+  harness.install(planExecuteConfig)
+  harness.session.appendUser('规划并实现功能')
+  harness.session.appendPlan(true)
+  harness.session.appendPlan(false)
+  harness.session.appendPlan(true)
+  await harness.assemble()
+  assert.deepEqual(harness.controller.calls.at(-1), plannerSelection)
+})
+
+test('re-entering Plan mode restores the planner route', async () => {
+  const harness = createHarness()
+  harness.install(planExecuteConfig)
+  harness.session.appendUser('开始实现功能')
+  await harness.assemble()
+  assert.deepEqual(harness.controller.calls.at(-1), coderSelection)
+  harness.planState.pending = true
+  await harness.assemble()
+  assert.deepEqual(harness.controller.calls.at(-1), plannerSelection)
 })
 
 test('an unavailable model judge falls back to the rule engine once', async () => {

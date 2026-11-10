@@ -1,16 +1,19 @@
 # Bundle patch for dsh-change-model: inserts the routing row into the profile.
 #
-# Every field below is optional; omit a block to keep its defaults. The two tool
-# surfaces and the automatic judge switch independently, so any combination of
-# `jev.enabled`, `modelTools.enabled`, and `presetTools.enabled` is valid.
+# The defaults are deliberately deployment-neutral. An empty `presets` list uses
+# the built-in low / medium / high thinking-depth ladder, which names no
+# provider or model, so a fresh install works on any deployment.
+#
+# To route by stage — for example one model plans and another implements — do
+# not edit this file: declare your own presets in YOUR profile's
+# `cordis.patch.yml`, overriding this row by id (see examples/stage-routing.yml).
+# Provider ids such as `kg` or `deepseek-account` exist only in the deployments
+# that define them; run `list_models` to see what yours offers.
 - insert:
     - id: change-model
       name: 'dsh-change-model'
       config:
         enabled: true
-        # Empty uses the built-in low / medium / high effort ladder. Declare your
-        # own rungs cheap-first; a rung without provider/model keeps the current
-        # model and only changes thinking depth.
         presets: []
         jev:
           enabled: true

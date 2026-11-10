@@ -1,0 +1,55 @@
+# Stage routing: one model plans, another implements.
+#
+# This is an EXAMPLE, not a shipped default. Copy the entry below into your
+# profile's `cordis.patch.yml` (the file the loader applies after every bundle
+# layer) and replace every <placeholder> with ids YOUR deployment actually
+# offers.
+#
+# Discover them first:
+#   list_models        # provider/model ids and each model's thinking-depth ladder
+#
+# `kg`, `deepseek-account`, and similar group ids exist only where someone
+# defined them. A preset whose route does not resolve degrades safely: the
+# plugin logs one warning and keeps the current route instead of failing a turn.
+- id: change-model
+  config:
+    presets:
+      # Only draws the plan up; never edits files, because Plan mode itself
+      # forbids mutation until the user approves.
+      - id: planner
+        label: planner
+        provider: <planning-provider>
+        model: <planning-model>
+        description: investigate, design, and define acceptance criteria
+      # Implements the approved plan and runs the tests.
+      - id: coder
+        label: coder
+        provider: <execution-provider>
+        model: <execution-model>
+        description: implement the approved plan, run tests, fix failures
+    jev:
+      enabled: true
+      strategy: rules
+      # Plan mode always uses the planner; every difficulty stays on the coder,
+      # so a hard task never silently pulls the planner back in.
+      planPreset: planner
+      map:
+        low: coder
+        medium: coder
+        high: coder
+      includeSubagents: false
+    # Keep routing under the stage rules: no free-form model switching.
+    modelTools:
+      enabled: false
+    presetTools:
+      enabled: true
+    strategy: |
+      This deployment splits work by stage, not by task difficulty.
+      In Plan mode use the planner: investigate, design, and define acceptance
+      criteria, and never edit code.
+      Even when the request sounds like "just implement it", stay in Plan mode
+      until the user approves the plan.
+      After approval, use the coder to implement the approved plan and run the
+      tests. Do not switch back to the planner for a merely difficult task.
+      If implementation reveals a design problem, stop and ask the user to
+      return to Plan mode instead of redesigning unilaterally.

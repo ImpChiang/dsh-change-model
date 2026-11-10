@@ -94,6 +94,85 @@ dsh plugin --profile desktop add github:ImpChiang/dsh-change-model
 
 ---
 
+## 按阶段分工：一个模型规划，另一个执行
+
+插件本身**不绑定任何 provider 或 model**：档位写什么，它就切到什么。因此"先由规划模型出方案、再由执行模型改代码"只需要把两个档位指向**你自己部署里真实存在**的模型。仓库自带的 `cordis.patch.yml` 是零配置的思考深度阶梯（`presets: []`），任何人装上即可用。
+
+### 先看清你的部署有什么
+
+```text
+list_models
+```
+
+它会列出 provider、model，以及每个模型自报的思考强度阶梯。**`kg`、`deepseek-account` 这类分组只在定义了它们的部署里存在**，照抄别人的 provider id 一定失败。
+
+### 声明两个档位
+
+```yaml
+presets:
+  - id: planner
+    provider: <你的规划模型 provider>
+    model: <你的规划模型 id>
+    description: 调研、方案设计、验收标准
+  - id: coder
+    provider: <你的执行模型 provider>
+    model: <你的执行模型 id>
+    description: 按批准的计划实现、跑测试
+jev:
+  planPreset: planner
+  map: { low: coder, medium: coder, high: coder }
+modelTools: { enabled: false }
+presetTools: { enabled: true }
+```
+
+- `planPreset`：Plan 模式固定用规划模型。
+- `map` 把 low/medium/high **全部**指向执行模型，这样再难的任务也不会把规划模型拉回来——分工按阶段，不按难度。
+- 只声明 `reasoningEffort` 的档位不换模型、只调思考深度，是跨部署最安全的形式。
+- 完整可复制版本见 [examples/stage-routing.yml](examples/stage-routing.yml)。
+
+### 在你自己的 profile 里覆盖，而不是改这个仓库
+
+bundle patch 只是默认值。个人机器上的模型选择写进 profile 的 `cordis.patch.yml`，按 id 覆盖该行：
+
+```yaml
+- id: change-model
+  config:
+    presets: [ ... ]
+    jev: { ... }
+    modelTools: { enabled: false }
+```
+
+这样升级插件不会冲掉你的路由，发布出去的默认值也不会替别人假设模型。
+
+### 开关在哪
+
+计划模式没有独立侧栏开关，**入口是输入框的斜杠命令**：
+
+```text
+/plan                # 只进入计划模式
+/plan 你的任务        # 进入计划模式并发送任务
+/plan off            # 退出
+```
+
+进入后输入框区域会出现「计划」chip，点它同样可以退出。规划完成后模型通过 `exit_plan_mode` 提交计划，你在审批对话框里批准才会退出计划模式并开始执行。
+
+### 验收
+
+1. 重启 DSH 后新建会话，输入 `/plan 你的任务`。
+2. 快照或 `list_presets` 应显示 `preset: planner`，`plan mode: active`，路由是你声明的规划模型。
+3. 批准计划后，下一次执行请求应变为 `preset: coder`，路由是执行模型。
+4. 用一次"重构/根因/架构"的执行指令确认仍停留在 `coder`。
+
+如果规划阶段就显示 `preset: coder`，先看快照里的 `plan mode:`：`inactive` 说明该会话没真正进入计划模式，与路由配置无关。
+
+同一会话保留可见消息和工具结果，但不会共享不同模型的隐藏推理或供应商侧缓存，规划必须显式交付目标、约束、文件、实现步骤、测试和验收标准。
+
+### 路由不可用时
+
+`resolveCallConfig` 校验失败时插件只记一条告警并保持当前路由，不会中断回合，也不会自动换别的 provider。因此"档位没生效"通常是 provider/model 写错或该账号没有权限，看日志里的 `could not switch to preset` 即可定位。
+
+---
+
 ## 配置参考
 
 | 字段 | 默认 | 说明 |
@@ -200,7 +279,7 @@ Jev 是本插件内置的**决策内核**：把"这轮该用什么档位"收敛�
 - **切换路径**：`ctx.sessionController.agents.selectForNextRequest` —— 与 Web UI 选模型走同一条通道（写 `model/selection`、更新会话级选择、UI 同步）。部署里没有 Session 控制器时，回退为 `agent/request` 最外层覆写（控制器之后一旦出现，回退路径自动停用，不会和 UI 手动选择的模型对打）。
 - **校验**：先经 `ctx.llm.resolveCallConfig` 验证路由与思考强度，再落地；不合法就跳过并告警一次（同一会话同一档位只告警一次）。
 - **判定位置**：`system-prompt/assemble` 使用 `prepend`，早于 Session 控制器对选择做快照，因此当轮生效。
-- **Plan 模式**：读 `ctx.planMode.get(agent)`，优先采用其 `pending` 值，切换与 UI 里的 `/plan` 一致。
+- **Plan 模式**：优先读 `ctx.planMode.get(agent)`（含 `pending`）；该服务在 preset 组内被隔离时，改为读会话日志中最新一条 `plan/mode` 事件。
 
 ---
 
@@ -215,8 +294,9 @@ Jev 是本插件内置的**决策内核**：把"这轮该用什么档位"收敛�
 
 ## 已知限制
 
-- **未在真实会话中安装验证**：本包的真实运行时行为依据 Harness 0.2.1-rc.5 的插件挂载、事件瀑布与模型选择实现编写，并用真实 `schemastery` 做了 schema 校验、以真实 `index.js` 做了 fake-ctx 端到端装配验证；但尚未在本机 profile 中安装并对运行中的 GUI 实测。安装后建议新建会话观察一次状态快照。
-- **Plan 状态滞后一个步骤**：DSH 的 Plan 模式把用户选择保持为 pending，直到下一个被接受的 pre-step 才落盘；因此本插件读到的是"意图"，升级/降级可能比 Plan 模式自身的提示晚一步生效。
+- **已在真实会话验证**：2026-11-10 在 DSH 0.2.1-rc.5 的 Web GUI 中跑通一次完整交接（会话日志为证）：`/plan` 进入计划模式 → 路由 `planner` → 规划模型只做只读操作 → `exit_plan_mode` 提交 → 批准后切换到 `coder` → 执行模型写文件、跑测试并完成。已知两点：批准后的第一步仍由规划模型执行，下一步才切到执行模型；状态快照在同一时刻可能短暂显示 `plan mode: inactive` 配旧 `preset`。
+- **Plan 状态滞后一个步骤**：DSH 的 Plan 模式把用户选择保持为 pending，直到下一个被接受的 pre-step 才落盘；服务可用时本插件读到 pending，服务不可见时读到已落盘的 `plan/mode` 事件。
+- **planMode 服务被隔离**：DSH 的 preset 把 `dsh-plan-mode` 挂在带 `isolate: { planMode: true }` 的组里，组外的 bundle 插件 `ctx.get('planMode')` 恒为 `undefined`。因此本插件优先读服务，读不到时回退到会话日志中最新一条 `plan/mode` 事件——这也是当前部署实际生效的路径。
 - **子代理默认不换档**：`jev.includeSubagents: false`。需要时显式打开。
 - **首轮无路由信息时**：档位若只声明思考强度，而会话既无历史请求头也无部署默认模型（`agentDefaultModel`），该轮无法解析路由，会跳过换档并记录一条告警；后续轮次自动恢复。
 - **配置严格**：出现未知字段会拒绝挂载（与 DSH 内置插件一致），方便发现拼写错误。
@@ -229,13 +309,13 @@ Jev 是本插件内置的**决策内核**：把"这轮该用什么档位"收敛�
 ```bash
 cd D:\DSH_Plugins\dsh-change-model
 npm run check   # 全部源文件语法检查
-npm test        # 50 个用例：档位语义 / Jev 规则与契约 / 配置解析 / 引擎端到端
+npm test        # 56 个用例：档位语义 / Jev 规则与契约 / 配置解析 / 引擎端到端
 ```
 
 - `test/presets.test.mjs`（14）：内置档位回落、非法声明、顺序映射、`jev.map`、Plan 档位、强度映射。
 - `test/jev.test.mjs`（14）：中英词表、结构信号、短句抑制、Plan 强制、JSON 提取、判定校验、护栏钳制、提示词拼装。
 - `test/config.test.mjs`（6）：默认值、独立开关、自定义档位、未知字段与非法值。
-- `test/engine.test.mjs`（16）：自动换档发生在组装前、同轮只判定一次、升降档、模型主动换档在本轮不被回冲、状态快照去重、两个工具面、Plan 升降级、LLM 判定回落、强度映射、开关独立、策略段、子代理、无 Session 控制器时的回退路由。
+- `test/engine.test.mjs`（22，含 4 个 GPT 规划 / DeepSeek 执行配方用例与 2 个服务隔离用例）：自动换档发生在组装前、同轮只判定一次、升降档、模型主动换档在本轮不被回冲、状态快照去重、两个工具面、Plan 升降级、planMode 服务被隔离时从 `plan/mode` 日志读取、LLM 判定回落、强度映射、开关独立、策略段、子代理、无 Session 控制器时的回退路由。
 
 另外做过两项一次性验证（脚本不随包发布）：
 
@@ -259,8 +339,9 @@ dsh-change-model/
     util.js           # 纯工具函数
   locale/{en,zh}.json # 插件标题与描述
   icon.svg            # 插件图标
-  cordis.patch.yml    # bundle patch（插入插件行）
-  test/               # 50 个用例
+  cordis.patch.yml    # bundle patch（插入插件行，默认零配置）
+  examples/           # 可复制的按阶段分工配置
+  test/               # 56 个用例
 ```
 
 ---
