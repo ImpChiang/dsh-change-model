@@ -1,6 +1,11 @@
 # dsh-change-model · 模型换档
 
+[![version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/ImpChiang/dsh-change-model/releases/tag/v0.2.0)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 让 Agent 按任务场景**自主切换模型预设与思考深度**。排查疑难时升到高推理档位，改文案、跑测试时回到日常档位——不用手动改设置，也不必在提问时交代"用深度思考"。
+
+也可以按**工作阶段**分工：一个模型负责规划，另一个负责实现（见[按阶段分工](#按阶段分工一个模型规划另一个执行)）。
 
 三个能力面**彼此独立**，可任意组合：
 
@@ -24,7 +29,7 @@
 plugin_manager  action: install_bundle  target: github:ImpChiang/dsh-change-model
 ```
 
-也可以在 Harness 的插件管理器里填 `ImpChiang/dsh-change-model`；固定版本可写 `github:ImpChiang/dsh-change-model#v0.1.0`。
+也可以在 Harness 的插件管理器里填 `ImpChiang/dsh-change-model`；固定版本可写 `github:ImpChiang/dsh-change-model#v0.2.0`。
 
 **从本地目录安装**（开发时）：
 
@@ -38,9 +43,9 @@ plugin_manager  action: install_bundle  target: D:\DSH_Plugins\dsh-change-model
 dsh plugin --profile desktop add github:ImpChiang/dsh-change-model
 ```
 
-安装后 profile 的 `package.json` 依赖与 bundle 列表由管理器写入，`cordis.patch.yml` 中的行由本包的 patch 提供——**不要手改 profile**。
+安装后 profile 的 `package.json` 依赖与 bundle 列表由管理器写入，`cordis.patch.yml` 中的行由本包的 patch 提供——**不要手改 profile 的依赖与 bundle 列表**。想改本机路由，请按 [在你自己的 profile 里覆盖](#在你自己的-profile-里覆盖而不是改这个仓库) 用 `id: change-model` 覆盖，那是 profile 正常的用法。
 
-零配置即可用：不声明 `presets` 时自动获得内置的 `low` / `medium` / `high` 三档（只调思考深度，沿用当前模型）。
+零配置即可用：不声明 `presets` 时自动获得内置的 `low` / `medium` / `high` 三档（只调思考深度，沿用当前模型）。**发布版不内置任何 provider 或 model**，所以任何部署装上都可用。
 
 > 依赖：本包以 `peerDependencies` 声明 `@deepseek-ai/schemastery`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-llm`，由 Harness 安装目录提供，无需单独安装。本包没有构建步骤（无 `prepare`/`postinstall`），从 git 安装不会触发 pnpm 的构建审批。
 
@@ -343,6 +348,22 @@ dsh-change-model/
   examples/           # 可复制的按阶段分工配置
   test/               # 56 个用例
 ```
+
+---
+
+## 更新日志
+
+### v0.2.0
+
+- **修复**：preset 用 `isolate: { planMode: true }` 把计划模式服务隔离在组内时，组外的插件 `ctx.get('planMode')` 恒为 `undefined`，导致开了计划模式仍按普通模式路由。现在优先读服务，读不到时回退到会话日志里最新一条 `plan/mode` 事件。
+- **可移植**：`cordis.patch.yml` 不再写死任何 provider/model，默认 `presets: []`（内置思考深度阶梯），任何部署零配置即可用。
+- **新增** `examples/stage-routing.yml`：按阶段分工的可复制模板，使用占位符而非某台机器的真实 id。
+- **文档**：新增"先看清你的部署有什么（`list_models`）"、`/plan` 开关位置、真实会话验证结论；README 不再假设 `kg` 等私有分组存在。
+- **验证**：56 个用例通过，并在真实 Web GUI 会话中跑通"规划模型出方案 → 审批 → 执行模型写代码"的完整交接。
+
+### v0.1.0
+
+- 首个发布：Jev 自动换档、`set_model` / `list_models` 自由调模、`switch_preset` / `list_presets` 档位切换、运行时策略段与状态快照。
 
 ---
 
