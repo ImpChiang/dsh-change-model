@@ -1,6 +1,6 @@
 # dsh-change-model · 模型换档
 
-[![version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/ImpChiang/dsh-change-model/releases/tag/v0.2.0)
+[![version](https://img.shields.io/badge/version-0.3.0-blue)](https://github.com/ImpChiang/dsh-change-model/releases/tag/v0.3.0)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 让 Agent 按任务场景**自主切换模型预设与思考深度**。排查疑难时升到高推理档位，改文案、跑测试时回到日常档位——不用手动改设置，也不必在提问时交代"用深度思考"。
@@ -29,7 +29,7 @@
 plugin_manager  action: install_bundle  target: github:ImpChiang/dsh-change-model
 ```
 
-也可以在 Harness 的插件管理器里填 `ImpChiang/dsh-change-model`；固定版本可写 `github:ImpChiang/dsh-change-model#v0.2.0`。
+也可以在 Harness 的插件管理器里填 `ImpChiang/dsh-change-model`；固定版本可写 `github:ImpChiang/dsh-change-model#v0.3.0`。
 
 **从本地目录安装**（开发时）：
 
