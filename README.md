@@ -299,13 +299,13 @@ Jev 是本插件内置的**决策内核**：把"这轮该用什么档位"收敛�
 
 ## 已知限制
 
-- **已在真实会话验证**：2026-11-10 在 DSH 0.2.1-rc.5 的 Web GUI 中跑通一次完整交接（会话日志为证）：`/plan` 进入计划模式 → 路由 `planner` → 规划模型只做只读操作 → `exit_plan_mode` 提交 → 批准后切换到 `coder` → 执行模型写文件、跑测试并完成。已知两点：批准后的第一步仍由规划模型执行，下一步才切到执行模型；状态快照在同一时刻可能短暂显示 `plan mode: inactive` 配旧 `preset`。
-- **Plan 状态滞后一个步骤**：DSH 的 Plan 模式把用户选择保持为 pending，直到下一个被接受的 pre-step 才落盘；服务可用时本插件读到 pending，服务不可见时读到已落盘的 `plan/mode` 事件。
+- **已在真实会话验证**：2026-11-10 在 DSH 0.2.1-rc.5 的 Web GUI 中跑通一次完整交接（会话日志为证）：`/plan` 进入计划模式 → 路由 `planner` → 规划模型只做只读操作 → `exit_plan_mode` 提交 → 批准后切换到 `coder` → 执行模型写文件、跑测试并完成。当时观察到的"批准后第一步仍用规划模型""快照显示 `plan mode: inactive` 却配旧 `preset`"两个问题已在 0.3.0 修复，见下一条。
+- **换档时机（0.3.0 起）**：路由在 `agent/pre-step` 的**后置阶段**执行，此时 Plan 模式已把 `plan/mode` 落盘，因此退出计划模式的那一步就运行在执行模型上，快照也与之一致；`system-prompt/assemble` 仍保留一次兜底路由，同一步内只生效一次。
+- **与 UI 手动调模的关系（0.3.0 起）**：会话日志里的 `model/selection` 事件是唯一事实来源。用户在 UI 里选的模型会被识别为"外部选择"，插件在该轮不再覆盖它，快照显示 `a manual selection outside this plugin`；下一条指令重新开放自动判定。插件自己的切换写下的同类事件不会被误判（按 provider/model 与已安装路由比对）。
 - **planMode 服务被隔离**：DSH 的 preset 把 `dsh-plan-mode` 挂在带 `isolate: { planMode: true }` 的组里，组外的 bundle 插件 `ctx.get('planMode')` 恒为 `undefined`。因此本插件优先读服务，读不到时回退到会话日志中最新一条 `plan/mode` 事件——这也是当前部署实际生效的路径。
 - **子代理默认不换档**：`jev.includeSubagents: false`。需要时显式打开。
 - **首轮无路由信息时**：档位若只声明思考强度，而会话既无历史请求头也无部署默认模型（`agentDefaultModel`），该轮无法解析路由，会跳过换档并记录一条告警；后续轮次自动恢复。
 - **配置严格**：出现未知字段会拒绝挂载（与 DSH 内置插件一致），方便发现拼写错误。
-- **与 UI 手动调模的关系**：以最后一次选择为准；本插件不会在用户手动换模型后把它改回去（除非新一轮判定要求换档）。
 
 ---
 
@@ -314,7 +314,7 @@ Jev 是本插件内置的**决策内核**：把"这轮该用什么档位"收敛�
 ```bash
 cd D:\DSH_Plugins\dsh-change-model
 npm run check   # 全部源文件语法检查
-npm test        # 56 个用例：档位语义 / Jev 规则与契约 / 配置解析 / 引擎端到端
+npm test        # 59 个用例：档位语义 / Jev 规则与契约 / 配置解析 / 引擎端到端
 ```
 
 - `test/presets.test.mjs`（14）：内置档位回落、非法声明、顺序映射、`jev.map`、Plan 档位、强度映射。
@@ -346,12 +346,19 @@ dsh-change-model/
   icon.svg            # 插件图标
   cordis.patch.yml    # bundle patch（插入插件行，默认零配置）
   examples/           # 可复制的按阶段分工配置
-  test/               # 56 个用例
+  test/               # 59 个用例
 ```
 
 ---
 
 ## 更新日志
+
+### v0.3.0
+
+- **换档提前到 pre-step 后置阶段**：路由不再只发生在 `system-prompt/assemble`，而是在 `agent/pre-step` 的后置阶段（`await next()` 之后）执行。此时 Plan 模式已提交 `plan/mode`，因此**退出计划模式的那一步就跑在执行模型上**，不再滞后一步。装配阶段保留一次兜底，同一步内通过 `routeSeq` 去重，只生效一次。
+- **状态快照与路由同源**：快照在同一处理器里、路由之后生成，"`plan mode: inactive` 却配旧 preset"的瞬时不一致消失。
+- **尊重 UI 手动选择**：以会话日志的 `model/selection` 事件为事实来源，识别出插件之外的选择并采纳，该轮不再覆盖；快照会写明 `a manual selection outside this plugin`。插件自己写入的同类事件按 provider/model 比对，不会被误判。
+- **测试**：新增 4 个用例（UI 选择不被覆盖、退出计划模式同步换档、双钩子只换一次、自身切换不误判），共 59 个。
 
 ### v0.2.0
 

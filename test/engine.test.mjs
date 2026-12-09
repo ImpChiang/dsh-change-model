@@ -25,6 +25,17 @@ function createHarness(options = {}) {
     planMode: options.noPlanService === true ? undefined : { get: () => ({ ...planState }) },
     agents: { roots: () => (options.roots === false ? [] : [agent]) },
   }
+  /**
+   * Simulate a model picked in the UI: the controller commits it and the log
+   * records it, which is exactly what `adoptExternalSelection` reads.
+   *
+   * @param {{ provider: string, model: string, reasoningEffort?: string }} selection the outside choice.
+   */
+  function externalSelect(selection) {
+    session.appendSelection(selection)
+    if (controller !== undefined) controller.agents.selectionFor(agent).current = selection
+  }
+
   const ctx = {
     logger: {
       info: (message) => logs.push(['info', message]),
@@ -129,6 +140,7 @@ function createHarness(options = {}) {
     assemble,
     preStep,
     request,
+    externalSelect,
     install(raw) {
       const engine = createEngine(ctx, resolveConfig(raw), deps)
       engine.install()
@@ -170,6 +182,16 @@ function createSession() {
         seq: events.length,
         time: Date.now(),
         data: { active },
+      })
+      session.seq = events.length
+    },
+    /** Record a committed selection the way the Session controller does. */
+    appendSelection(selection) {
+      events.push({
+        type: 'model/selection',
+        seq: events.length,
+        time: Date.now(),
+        data: selection,
       })
       session.seq = events.length
     },
@@ -566,7 +588,11 @@ test('every surface toggles independently', async () => {
   const noContext = createHarness()
   noContext.install({ context: { section: false, status: false } })
   assert.equal(noContext.sections.size, 0)
-  assert.equal(noContext.listeners.get('agent/pre-step'), undefined)
+  // Routing still runs early without the snapshot; it just injects no message.
+  noContext.session.appendUser('排查这个崩溃的根因')
+  const quiet = await noContext.preStep()
+  assert.equal(quiet.messages.length, 0)
+  assert.equal(noContext.controller.calls.length, 1)
 
   const disabled = createHarness()
   disabled.install({ enabled: false })
@@ -616,4 +642,80 @@ test('without the Session bridge the plugin routes the request itself', async ()
     maxTokens: 4096,
     reasoningEffort: 'high',
   })
+})
+
+test('a model picked in the UI is not fought by automatic routing', async () => {
+  const harness = createHarness()
+  harness.install({})
+  harness.session.appendUser('排查这个崩溃的根因')
+  await harness.assemble()
+  assert.equal(harness.controller.agents.selectionFor(harness.agent).current.reasoningEffort, 'high')
+
+  // The user picks another model in the UI: the controller commits it and the
+  // session log records the committed selection.
+  const picked = { provider: 'deepseek-account', model: 'deepseek-pro', reasoningEffort: 'high' }
+  harness.externalSelect(picked)
+  const before = harness.controller.calls.length
+  await harness.assemble()
+  assert.equal(harness.controller.calls.length, before)
+  assert.deepEqual(harness.controller.agents.selectionFor(harness.agent).current, picked)
+
+  // The snapshot names the outside choice instead of claiming a model switch.
+  const message = await harness.preStep()
+  assert.match(message.messages[0].content[0].text, /a manual selection outside this plugin/u)
+  assert.match(message.messages[0].content[0].text, /deepseek-pro/u)
+
+  // The next instruction re-opens automatic routing, and the picked model stays
+  // the base route an effort-only preset adjusts.
+  harness.session.appendUser('帮我润色一下这段文案')
+  await harness.assemble()
+  assert.equal(harness.controller.agents.selectionFor(harness.agent).current.reasoningEffort, 'low')
+  assert.equal(harness.controller.agents.selectionFor(harness.agent).current.model, 'deepseek-pro')
+})
+
+test('leaving Plan mode routes the same step onto the execution model', async () => {
+  const harness = createHarness({ noPlanService: true })
+  harness.install(planExecuteConfig)
+  harness.session.appendUser('分析架构并规划这个复杂重构的实现步骤')
+  harness.session.appendPlan(true)
+  await harness.assemble()
+  assert.deepEqual(harness.controller.agents.selectionFor(harness.agent).current, plannerSelection)
+
+  // Approval commits `plan/mode: false` during the next pre-step. Routing runs
+  // after that commit, so the step itself already runs on the execution route.
+  harness.session.appendPlan(false)
+  const message = await harness.preStep()
+  assert.deepEqual(harness.controller.agents.selectionFor(harness.agent).current, coderSelection)
+  const text = message.messages[0].content[0].text
+  assert.match(text, /plan mode: inactive/u)
+  assert.match(text, /preset: coder/u)
+  assert.match(text, /route: kg\/deepseek/u)
+})
+
+test('routing happens once per step even with both hooks installed', async () => {
+  const harness = createHarness()
+  harness.install({})
+  harness.session.appendUser('排查这个崩溃的根因')
+  await harness.assemble()
+  const afterAssembly = harness.controller.calls.length
+  await harness.preStep()
+  await harness.assemble()
+  assert.equal(harness.controller.calls.length, afterAssembly)
+})
+
+test('this plugin\'s own committed switch is not mistaken for an outside choice', async () => {
+  const harness = createHarness()
+  harness.install({})
+  harness.session.appendUser('排查这个崩溃的根因')
+  await harness.assemble()
+  const applied = harness.controller.agents.selectionFor(harness.agent).current
+  // The controller commits our switch exactly as it would commit a UI pick.
+  harness.session.appendSelection(applied)
+  const message = await harness.preStep()
+  assert.match(message.messages[0].content[0].text, /decided by: Jev/u)
+  await harness.assemble()
+  assert.doesNotMatch(
+    harness.logs.map(([, line]) => line).join('\n'),
+    /adopted a selection made outside this plugin/u,
+  )
 })
