@@ -30,7 +30,7 @@ function createHarness(options = {}) {
     },
     agentDefaultModel: { currentSelection: () => ({ provider: 'deepseek-account', model: 'deepseek-flash' }) },
     planMode: options.noPlanService === true ? undefined : { get: () => ({ ...planState }) },
-    agents: { roots: () => (options.roots === false ? [] : [agent]) },
+    agents: { roots: () => (options.roots === false ? [] : [agent]), get: (id) => (id === agent.id ? agent : undefined) },
   }
   /**
    * Simulate a model picked in the UI: the controller commits it and the log
@@ -63,9 +63,11 @@ function createHarness(options = {}) {
       }
     },
     get: (name) => services[name],
-    // Mirror Cordis `ctx.inject([...], callback)`: run the callback against a
-    // scope exposing the named services, and dispose what it registered.
+    // Mirror Cordis `ctx.inject([...], callback)`: the callback runs only once
+    // every named service exists. A missing one leaves the surface unregistered
+    // instead of throwing, which is the property the plugin relies on.
     inject: (names, callback) => {
+      if (names.some((name) => services[name] === undefined)) return () => {}
       const scope = {
         ...ctx,
         effect: (fn) => {
@@ -73,10 +75,7 @@ function createHarness(options = {}) {
           return typeof dispose === 'function' ? dispose : () => {}
         },
       }
-      for (const name of names) {
-        const value = services[name]
-        if (value !== undefined) scope[name] = value
-      }
+      for (const name of names) scope[name] = services[name]
       return callback(scope)
     },
     tools: {
@@ -151,6 +150,7 @@ function createHarness(options = {}) {
   return {
     ctx,
     deps,
+    services,
     session,
     agent,
     llm,
@@ -781,38 +781,55 @@ test('a stage choice only applies when the selector is enabled', async () => {
 test('the selector reads its state over HTTP without writing to the log', async () => {
   const routes = new Map()
   const harness = createHarness()
-  harness.ctx.get = ((original) => (name) => {
-    if (name === 'webServer') {
-      return {
-        register: (route) => {
-          routes.set(route.path, route)
-          return () => routes.delete(route.path)
-        },
-      }
-    }
-    if (name === 'agents') return { get: (id) => (id === harness.agent.id ? harness.agent : undefined) }
-    return original(name)
-  })(harness.ctx.get)
+  // The route is registered through the same `inject` path the real Cordis
+  // context uses; the harness already exposes `webServer` this way.
+  harness.services.webServer = {
+    register: (route) => {
+      routes.set(route.path, route)
+      return () => routes.delete(route.path)
+    },
+  }
   harness.install(planExecuteConfig)
 
   const route = routes.get('/change-model/stage')
   assert.ok(route !== undefined, 'the read-only route is registered')
   assert.equal(route.auth, 'required')
 
+  /** Minimal Node response capturing one JSON answer. */
+  const call = async (url, method = 'GET') => {
+    const res = {
+      status: undefined,
+      headers: undefined,
+      body: '',
+      writeHead(status, headers) {
+        this.status = status
+        this.headers = headers
+      },
+      end(text) {
+        this.body = text
+      },
+    }
+    await route.handler({ url, method, headers: {} }, res, { principal: { kind: 'owner' } })
+    return { status: res.status, body: res.body === '' ? undefined : JSON.parse(res.body) }
+  }
+
   const before = harness.session.seq
-  const response = await route.resource(
-    new Request(`http://localhost/change-model/stage?session=${harness.agent.id}`),
-  )
-  const body = await response.json()
-  assert.equal(body.ok, true)
-  assert.deepEqual(body.presets.map((preset) => preset.id), ['coder', 'planner'])
-  assert.equal(body.planner, 'planner')
-  assert.equal(body.coder, 'coder')
+  const answer = await call(`/change-model/stage?session=${harness.agent.id}`)
+  assert.equal(answer.status, 200)
+  assert.deepEqual(answer.body.presets.map((preset) => preset.id), ['coder', 'planner'])
+  assert.equal(answer.body.planner, 'planner')
+  assert.equal(answer.body.coder, 'coder')
   // The whole point of the route: reading appends nothing to the session.
   assert.equal(harness.session.seq, before)
 
-  const missing = await route.resource(new Request('http://localhost/change-model/stage?session=nope'))
-  assert.equal(missing.status, 404)
+  assert.equal((await call('/change-model/stage?session=nope')).status, 404)
+  assert.equal((await call(`/change-model/stage?session=${harness.agent.id}`, 'POST')).status, 405)
+  const anonymous = await (async () => {
+    const res = { writeHead(status) { this.status = status }, end() {} }
+    await route.handler({ url: '/change-model/stage', method: 'GET' }, res, undefined)
+    return res.status
+  })()
+  assert.equal(anonymous, 403)
 })
 
 test('this plugin\'s own committed switch is not mistaken for an outside choice', async () => {

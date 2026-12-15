@@ -1,6 +1,6 @@
 {
   "name": "dsh-change-model",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Let the agent switch model presets and thinking depth on its own — Jev auto-shifting per turn, free set_model / list_models routing, and deployment-declared switch_preset / list_presets rungs.",
   "keywords": [
     "dsh",
