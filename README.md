@@ -1,6 +1,6 @@
 # dsh-change-model · 模型换档
 
-[![version](https://img.shields.io/badge/version-0.3.0-blue)](https://github.com/ImpChiang/dsh-change-model/releases/tag/v0.3.0)
+[![version](https://img.shields.io/badge/version-0.4.0-blue)](https://github.com/ImpChiang/dsh-change-model/releases/tag/v0.4.0)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 让 Agent 按任务场景**自主切换模型预设与思考深度**。排查疑难时升到高推理档位，改文案、跑测试时回到日常档位——不用手动改设置，也不必在提问时交代"用深度思考"。
@@ -29,7 +29,7 @@
 plugin_manager  action: install_bundle  target: github:ImpChiang/dsh-change-model
 ```
 
-也可以在 Harness 的插件管理器里填 `ImpChiang/dsh-change-model`；固定版本可写 `github:ImpChiang/dsh-change-model#v0.3.0`。
+也可以在 Harness 的插件管理器里填 `ImpChiang/dsh-change-model`；固定版本可写 `github:ImpChiang/dsh-change-model#v0.4.0`。
 
 **从本地目录安装**（开发时）：
 
@@ -314,7 +314,7 @@ Jev 是本插件内置的**决策内核**：把"这轮该用什么档位"收敛�
 ```bash
 cd D:\DSH_Plugins\dsh-change-model
 npm run check   # 全部源文件语法检查
-npm test        # 59 个用例：档位语义 / Jev 规则与契约 / 配置解析 / 引擎端到端
+npm test        # 63 个用例：档位语义 / Jev 规则与契约 / 配置解析 / 引擎端到端
 ```
 
 - `test/presets.test.mjs`（14）：内置档位回落、非法声明、顺序映射、`jev.map`、Plan 档位、强度映射。
@@ -346,12 +346,20 @@ dsh-change-model/
   icon.svg            # 插件图标
   cordis.patch.yml    # bundle patch（插入插件行，默认零配置）
   examples/           # 可复制的按阶段分工配置
-  test/               # 59 个用例
+  test/               # 63 个用例
 ```
 
 ---
 
 ## 更新日志
+
+### v0.4.0
+
+- **界面选择模型分工**：输入框工具行新增两个下拉（规划模型 / 工作模型），选完立即对当前会话生效，`/plan` 自动使用所选规划模型。无需改配置文件，也不必重开会话。
+- **`/stage` 命令**：界面与 Agent 共用的入口。`/stage` 查看当前分工与可选档位，`/stage planner=planner coder=coder` 设置，`/stage planner=default` 清除。
+- **只读状态路由** `/change-model/stage`：界面读取分工走它，不写入会话日志。这一点很关键——命令执行会追加 `command/run` + `command/done`，对话视图会把它渲染成一行，若界面用命令读取，每次打开会话都会留下一行无意义的记录。
+- **配置**：新增 `selector`（`enabled`、`plannerPreset`、`coderPreset`）。声明两个以上档位时默认开启。
+- **测试**：新增 1 个用例覆盖只读路由不写日志，共 63 个。
 
 ### v0.3.0
 
@@ -377,5 +385,4 @@ dsh-change-model/
 ## License
 
 MIT
-
 

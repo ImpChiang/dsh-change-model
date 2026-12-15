@@ -43,6 +43,12 @@
       enabled: false
     presetTools:
       enabled: true
+    # Two dropdowns in the composer tool row: pick which preset plans and which
+    # executes for THIS session, without editing this file. Needs >= 2 presets.
+    selector:
+      enabled: true
+      plannerPreset: planner
+      coderPreset: coder
     strategy: |
       This deployment splits work by stage, not by task difficulty.
       In Plan mode use the planner: investigate, design, and define acceptance

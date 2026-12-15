@@ -18,9 +18,16 @@ function createHarness(options = {}) {
   const agent = { id: 'agent-1', session, ctx: {} }
   const controller = options.noBridge === true ? undefined : createController()
   const llm = options.llm ?? createLlm(options.efforts)
+  const commands = new Map()
   const services = {
     llm,
     sessionController: controller,
+    commands: {
+      register: (definition) => {
+        commands.set(definition.name, definition)
+        return () => commands.delete(definition.name)
+      },
+    },
     agentDefaultModel: { currentSelection: () => ({ provider: 'deepseek-account', model: 'deepseek-flash' }) },
     planMode: options.noPlanService === true ? undefined : { get: () => ({ ...planState }) },
     agents: { roots: () => (options.roots === false ? [] : [agent]) },
@@ -56,6 +63,22 @@ function createHarness(options = {}) {
       }
     },
     get: (name) => services[name],
+    // Mirror Cordis `ctx.inject([...], callback)`: run the callback against a
+    // scope exposing the named services, and dispose what it registered.
+    inject: (names, callback) => {
+      const scope = {
+        ...ctx,
+        effect: (fn) => {
+          const dispose = fn()
+          return typeof dispose === 'function' ? dispose : () => {}
+        },
+      }
+      for (const name of names) {
+        const value = services[name]
+        if (value !== undefined) scope[name] = value
+      }
+      return callback(scope)
+    },
     tools: {
       register: (definition) => {
         tools.set(definition.name, definition)
@@ -136,6 +159,7 @@ function createHarness(options = {}) {
     tools,
     sections,
     planState,
+    commands,
     listeners,
     assemble,
     preStep,
@@ -701,6 +725,94 @@ test('routing happens once per step even with both hooks installed', async () =>
   await harness.preStep()
   await harness.assemble()
   assert.equal(harness.controller.calls.length, afterAssembly)
+})
+
+test('the stage command reports the ladder and the session choice', async () => {
+  const harness = createHarness()
+  harness.install(planExecuteConfig)
+  const stage = harness.commands.get('stage')
+  assert.ok(stage !== undefined)
+
+  const initial = stage.handler({ agent: harness.agent, rawInput: '' })
+  assert.equal(initial.kind, 'success')
+  assert.match(initial.text, /presets: coder=coder, planner=planner/u)
+
+  const chosen = stage.handler({ agent: harness.agent, rawInput: 'planner=planner coder=coder' })
+  assert.equal(chosen.kind, 'success')
+  assert.match(chosen.text, /planner: planner/u)
+  assert.match(chosen.text, /coder: coder/u)
+
+  // `default` clears a stage back to the configured ladder.
+  const cleared = stage.handler({ agent: harness.agent, rawInput: 'planner=default' })
+  assert.equal(cleared.kind, 'success')
+
+  const bad = stage.handler({ agent: harness.agent, rawInput: 'planner=nope' })
+  assert.equal(bad.kind, 'error')
+  assert.match(bad.text, /unknown preset/u)
+})
+
+test('a stage choice routes Plan mode and execution without touching the config', async () => {
+  const harness = createHarness({ noPlanService: true })
+  // The configured ladder routes every difficulty to `coder` and Plan mode to
+  // `planner`; the user swaps the two roles from the composer instead.
+  harness.install(planExecuteConfig)
+  const stage = harness.commands.get('stage')
+  stage.handler({ agent: harness.agent, rawInput: 'planner=coder coder=planner' })
+
+  harness.session.appendUser('排查这个崩溃的根因')
+  harness.session.appendPlan(true)
+  await harness.assemble()
+  assert.deepEqual(harness.controller.agents.selectionFor(harness.agent).current, coderSelection)
+
+  harness.session.appendPlan(false)
+  await harness.assemble()
+  assert.deepEqual(harness.controller.agents.selectionFor(harness.agent).current, plannerSelection)
+})
+
+test('a stage choice only applies when the selector is enabled', async () => {
+  const harness = createHarness()
+  harness.install({ ...planExecuteConfig, selector: { enabled: false } })
+  assert.equal(harness.commands.get('stage'), undefined)
+  harness.session.appendUser('排查这个崩溃的根因')
+  await harness.assemble()
+  assert.deepEqual(harness.controller.agents.selectionFor(harness.agent).current, coderSelection)
+})
+
+test('the selector reads its state over HTTP without writing to the log', async () => {
+  const routes = new Map()
+  const harness = createHarness()
+  harness.ctx.get = ((original) => (name) => {
+    if (name === 'webServer') {
+      return {
+        register: (route) => {
+          routes.set(route.path, route)
+          return () => routes.delete(route.path)
+        },
+      }
+    }
+    if (name === 'agents') return { get: (id) => (id === harness.agent.id ? harness.agent : undefined) }
+    return original(name)
+  })(harness.ctx.get)
+  harness.install(planExecuteConfig)
+
+  const route = routes.get('/change-model/stage')
+  assert.ok(route !== undefined, 'the read-only route is registered')
+  assert.equal(route.auth, 'required')
+
+  const before = harness.session.seq
+  const response = await route.resource(
+    new Request(`http://localhost/change-model/stage?session=${harness.agent.id}`),
+  )
+  const body = await response.json()
+  assert.equal(body.ok, true)
+  assert.deepEqual(body.presets.map((preset) => preset.id), ['coder', 'planner'])
+  assert.equal(body.planner, 'planner')
+  assert.equal(body.coder, 'coder')
+  // The whole point of the route: reading appends nothing to the session.
+  assert.equal(harness.session.seq, before)
+
+  const missing = await route.resource(new Request('http://localhost/change-model/stage?session=nope'))
+  assert.equal(missing.status, 404)
 })
 
 test('this plugin\'s own committed switch is not mistaken for an outside choice', async () => {
